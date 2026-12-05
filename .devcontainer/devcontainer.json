@@ -1,0 +1,18 @@
+{
+  "name": "ChronoTrade C++20 Low-Latency Dev",
+  "image": "gcc:13",
+  "postCreateCommand": "apt-get update && apt-get install -y cmake gdb python3-matplotlib",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "ms-python.python"
+      ],
+      "settings": {
+        "C_Cpp.default.cppStandard": "c++20",
+        "C_Cpp.default.compilerPath": "/usr/local/bin/g++"
+      }
+    }
+  }
+}

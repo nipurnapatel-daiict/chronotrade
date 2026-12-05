@@ -1,0 +1,28 @@
+# CMake & Build Artifacts
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Compiled Executables & Object Files
+*.o
+*.obj
+*.exe
+*.out
+chronotrade
+generate_data
+
+# Generated Market Data & Latency Logs (Keep binary data out of Git!)
+*.bin
+*.csv
+*.log
+data/
+
+# IDE & OS Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

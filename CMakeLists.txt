@@ -10,5 +10,14 @@ add_link_options(-fsanitize=address,undefined)
 
 include_directories(include)
 
-add_executable(chronotrade src/main.cpp)
-add_executable(generate_data tests/generate_data.cpp)
+add_executable(chronotrade_server
+    src/main.cpp
+    src/memory_arena.cpp
+)
+target_include_directories(chronotrade_server PRIVATE include)
+
+# Data Generator Harness (run via: ./build/generate_data)
+add_executable(tick_generator
+    tests/generate_data.cpp
+)
+target_include_directories(tick_generator PRIVATE include)

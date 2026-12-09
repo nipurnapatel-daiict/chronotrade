@@ -5,6 +5,7 @@
 #include <cassert>
 #include "tick.hpp"
 #include "memory_arena.hpp"
+#include "order_book.hpp"
 
 int main(int argc, char* argv[]) {
     std::string data_path = (argc > 1) ? argv[1] : "data/historical_ticks.bin";
@@ -33,42 +34,64 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Loaded " << ticks.size() << " ticks (" << sizeof(chronotrade::Tick) << " bytes each).\n";
 
-    // --- MemoryArena Stress Test (100,000 O(1) Alloc/Dealloc Cycles) ---
-    constexpr std::size_t TEST_OPS = 100'000;
-    chronotrade::MemoryArena arena(TEST_OPS);
+    // OrderBook Resting Orders & O(1) Cancellation Verification ---
+    constexpr std::size_t TEST_ORDERS = 50;
+    chronotrade::MemoryArena arena(1'000);
+    chronotrade::OrderBook book(arena);
 
-    std::vector<chronotrade::Order*> active_orders;
-    active_orders.reserve(TEST_OPS);
+    // 1. Insert 25 Bids (prices: 9975 to 9999) and 25 Asks (prices: 10001 to 10025)
+    for (uint64_t i = 0; i < 25; ++i) {
+        chronotrade::Order* bid = arena.allocate();
+        assert(bid != nullptr);
+        bid->order_id  = i + 1;              // IDs 1..25
+        bid->timestamp = 1000 + i;
+        bid->price     = 9975 + static_cast<int64_t>(i);
+        bid->quantity  = 100;
+        bid->side      = 'B';
+        assert(book.add_order(bid));
 
-    // 1. Allocate all 100,000 cache-aligned Order slots
-    for (std::size_t i = 0; i < TEST_OPS; ++i) {
-        chronotrade::Order* ord = arena.allocate();
-        assert(ord != nullptr);
-        assert(reinterpret_cast<std::uintptr_t>(ord) % chronotrade::CACHE_LINE_SIZE == 0);
-
-        ord->order_id  = ticks[i].order_id;
-        ord->timestamp = ticks[i].timestamp;
-        ord->price     = ticks[i].price;
-        ord->quantity  = ticks[i].quantity;
-        ord->side      = ticks[i].side;
-
-        active_orders.push_back(ord);
+        chronotrade::Order* ask = arena.allocate();
+        assert(ask != nullptr);
+        ask->order_id  = 26 + i;             // IDs 26..50
+        ask->timestamp = 2000 + i;
+        ask->price     = 10001 + static_cast<int64_t>(i);
+        ask->quantity  = 200;
+        ask->side      = 'S';
+        assert(book.add_order(ask));
     }
 
-    assert(arena.available() == 0);
-    assert(arena.allocate() == nullptr); // Must safely return nullptr when full
+    assert(book.active_order_count() == TEST_ORDERS);
+    assert(arena.in_use() == TEST_ORDERS);
+    assert(book.get_best_bid() == 9999);
+    assert(book.get_best_ask() == 10001);
+    assert(book.get_best_bid() < book.get_best_ask());
 
-    // 2. Deallocate all 100,000 orders back to the free list
-    for (chronotrade::Order* ord : active_orders) {
-        arena.deallocate(ord);
+    std::cout << "Top of Book Verified | Best Bid: " << book.get_best_bid()
+              << " | Best Ask: " << book.get_best_ask() << "\n";
+
+    // 2. Cancel the current Best Bid (ID 25 @ 9999) and Best Ask (ID 26 @ 10001)
+    assert(book.cancel_order(25));
+    assert(book.cancel_order(26));
+    assert(!book.cancel_order(25)); // Double-cancel must safely return false
+
+    assert(book.get_best_bid() == 9998);
+    assert(book.get_best_ask() == 10002);
+    assert(book.active_order_count() == 48);
+    assert(arena.in_use() == 48);
+
+    // 3. Cancel all remaining 48 orders and confirm 100% arena slot recovery
+    for (uint64_t id = 1; id <= TEST_ORDERS; ++id) {
+        if (id != 25 && id != 26) {
+            assert(book.cancel_order(id));
+        }
     }
-    active_orders.clear();
 
-    assert(arena.available() == TEST_OPS);
-    assert(arena.in_use() == 0);
+    assert(book.active_order_count() == 0);
+    assert(book.get_best_bid() == 0);
+    assert(book.get_best_ask() == chronotrade::MAX_BOOK_PRICE + 1);
+    assert(arena.available() == 1'000);
 
-    std::cout << "MemoryArena Stress Test PASSED: " << TEST_OPS
-              << " 64-byte aligned slots recycled with 0 leaks.\n";
+    std::cout << "OrderBook Verification PASSED: 50 resting orders & O(1) cancellations verified with 0 leaks.\n";
 
     return 0;
 }

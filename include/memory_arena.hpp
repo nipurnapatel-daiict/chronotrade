@@ -12,7 +12,7 @@ constexpr std::size_t DEFAULT_ARENA_CAPACITY = 1'000'000;
 struct alignas(CACHE_LINE_SIZE) Order {
     uint64_t order_id{0};
     uint64_t timestamp{0};
-    uint64_t price{0};
+    int64_t price{0};
     Order* next{nullptr};
     Order* prev{nullptr};
     uint32_t quantity{0};

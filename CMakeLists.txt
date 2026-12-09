@@ -13,6 +13,7 @@ include_directories(include)
 add_executable(chronotrade_server
     src/main.cpp
     src/memory_arena.cpp
+    src/order_book.cpp
 )
 target_include_directories(chronotrade_server PRIVATE include)
 
@@ -21,3 +22,11 @@ add_executable(tick_generator
     tests/generate_data.cpp
 )
 target_include_directories(tick_generator PRIVATE include)
+
+add_executable(chronotrade_tests
+    tests/unit_tests.cpp
+    src/memory_arena.cpp
+    src/order_book.cpp
+)
+target_include_directories(chronotrade_tests PRIVATE include)
+

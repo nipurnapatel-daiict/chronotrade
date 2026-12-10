@@ -62,11 +62,67 @@ void test_order_book_resting_and_cancel() {
     std::cout << "[PASS] test_order_book_resting_and_cancel\n";
 }
 
+void test_order_book_matching() {
+    MemoryArena arena(100);
+    OrderBook book(arena);
+
+    // seed 3 Ask levels: 100 @ 10010, 150 @ 10020, 200 @ 10030
+    int64_t ask_prices[3] = {10010, 10020, 10030};
+    uint32_t ask_qtys[3]  = {100, 150, 200};
+    for (int i = 0; i < 3; ++i) {
+        Order* ask = arena.allocate();
+        ask->order_id = static_cast<uint64_t>(i + 1);
+        ask->price    = ask_prices[i];
+        ask->quantity = ask_qtys[i];
+        ask->side     = 'S';
+        book.process_order(ask);
+    }
+
+    assert(book.get_best_ask() == 10010);
+    assert(arena.in_use() == 3);
+
+    // incoming Buy sweeps first 2 Ask levels (100 + 150 = 250) and rests 50 @ 10025
+    Order* sweep_buy = arena.allocate();
+    sweep_buy->order_id = 4;
+    sweep_buy->price    = 10025;
+    sweep_buy->quantity = 300;
+    sweep_buy->side     = 'B';
+    book.process_order(sweep_buy);
+
+    assert(book.total_trades() == 2);
+    assert(book.total_matched_volume() == 250);
+    assert(book.last_trade_price() == 10020);
+    assert(book.get_best_bid() == 10025);
+    assert(book.get_best_ask() == 10030);
+    assert(book.active_order_count() == 2); // Remaining 50 Bid + 200 Ask
+    assert(arena.in_use() == 2);
+
+    // incoming Sell clears resting Bid (50 @ 10025) completely
+    Order* clear_sell = arena.allocate();
+    clear_sell->order_id = 5;
+    clear_sell->price    = 10025;
+    clear_sell->quantity = 50;
+    clear_sell->side     = 'S';
+    book.process_order(clear_sell);
+
+    assert(book.get_best_bid() == 0);
+    assert(book.active_order_count() == 1);
+    assert(arena.in_use() == 1);
+
+    // Cancel final Ask (ID 3) -> 100% arena slots recovered
+    assert(book.cancel_order(3));
+    assert(arena.available() == 100);
+
+    std::cout << "[PASS] test_order_book_matching\n";
+}
+
+
 } // namespace chronotrade::tests
 
 int main() {
     chronotrade::tests::test_memory_arena();
     chronotrade::tests::test_order_book_resting_and_cancel();
+    chronotrade::tests::test_order_book_matching();
     std::cout << "All unit tests passed!\n";
     return 0;
 }

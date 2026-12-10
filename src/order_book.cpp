@@ -1,5 +1,6 @@
 #include "order_book.hpp"
 #include <cassert>
+#include <cassert>
 
 namespace chronotrade {
 
@@ -78,8 +79,96 @@ bool OrderBook::cancel_order(uint64_t order_id) noexcept {
 }
 
 void OrderBook::process_order(Order* order) noexcept {
-    add_order(order);
+    // add_order(order);
+    if (!order || order->quantity == 0 || !is_valid_price(order->price)) [[unlikely]] {
+        if (order) arena_.deallocate(order);
+        return;
+    }
+
+    if (order->side == 'B') {
+        match_buy(order);
+    } else if (order->side == 'S') {
+        match_sell(order);
+    } else {
+        arena_.deallocate(order);
+        return;
+    }
+
+    if (order->quantity > 0) {
+        if (!add_order(order)) {
+            arena_.deallocate(order);
+        }
+    } else {
+        arena_.deallocate(order);
+    }
 }
+
+void OrderBook::match_buy(Order* incoming) noexcept {
+    while (incoming->quantity > 0 && best_ask_ <= incoming->price && best_ask_ <= MAX_BOOK_PRICE) {
+        PriceLevel& level = asks_[price_to_index(best_ask_)];
+        Order* resting = level.head;
+
+        if (!resting) [[unlikely]] {
+            update_best_ask_after_removal();
+            continue;
+        }
+
+        const uint32_t trade_qty = std::min(incoming->quantity, resting->quantity);
+        incoming->quantity -= trade_qty;
+        resting->quantity -= trade_qty;
+        level.total_volume -= trade_qty;
+
+        last_trade_price_ = resting->price;
+        total_matched_volume_ += trade_qty;
+        ++total_trades_;
+
+        if (resting->quantity == 0) {
+            const uint64_t filled_id = resting->order_id;
+            unlink_order(resting, level);
+            order_lookup_[filled_id] = nullptr;
+            --active_orders_;
+            arena_.deallocate(resting);
+
+            if (level.head == nullptr) {
+                update_best_ask_after_removal();
+            }
+        }
+    }
+}
+
+void OrderBook::match_sell(Order* incoming) noexcept {
+    while (incoming->quantity > 0 && best_bid_ >= incoming->price && best_bid_ >= MIN_BOOK_PRICE) {
+        PriceLevel& level = bids_[price_to_index(best_bid_)];
+        Order* resting = level.head;
+
+        if (!resting) [[unlikely]] {
+            update_best_ask_after_removal();
+            continue;
+        }
+
+        const uint32_t trade_qty = std::min(incoming->quantity, resting->quantity);
+        incoming->quantity -= trade_qty;
+        resting->quantity -= trade_qty;
+        level.total_volume -= trade_qty;
+
+        last_trade_price_ = resting->price;
+        total_matched_volume_ += trade_qty;
+        ++total_trades_;
+
+        if (resting->quantity == 0) {
+            const uint64_t filled_id = resting->order_id;
+            unlink_order(resting, level);
+            order_lookup_[filled_id] = nullptr;
+            --active_orders_;
+            arena_.deallocate(resting);
+
+            if (level.head == nullptr) {
+                update_best_bid_after_removal();
+            }
+        }
+    }
+}
+
 
 uint64_t OrderBook::get_bid_volume(int64_t price) const noexcept {
     if (!is_valid_price(price)) return 0;

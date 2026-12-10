@@ -36,6 +36,9 @@ public:
     [[nodiscard]] uint64_t get_bid_volume(int64_t price) const noexcept;
     [[nodiscard]] uint64_t get_ask_volume(int64_t price) const noexcept;
     [[nodiscard]] std::size_t active_order_count() const noexcept {return active_orders_; }
+    [[nodiscard]] int64_t last_trade_price() const noexcept {return last_trade_price_; }
+    [[nodiscard]] uint64_t total_matched_volume() const noexcept {return total_matched_volume_; }
+    [[nodiscard]] uint64_t total_trades() const noexcept {return total_trades_; }
 
 private:
     [[nodiscard]] static constexpr bool is_valid_price(int64_t price) noexcept {
@@ -46,6 +49,8 @@ private:
         return static_cast<std::size_t>(price - MIN_BOOK_PRICE);
     }
 
+    void match_buy(Order* incoming) noexcept;
+    void match_sell(Order* incoming) noexcept;
     void unlink_order(Order* order, PriceLevel& level) noexcept;
     void update_best_bid_after_removal() noexcept;
     void update_best_ask_after_removal() noexcept;
@@ -58,6 +63,10 @@ private:
     int64_t best_bid_{0};
     int64_t best_ask_{MAX_BOOK_PRICE + 1};
     std::size_t active_orders_{0};
+
+    int64_t last_trade_price_{0};
+    uint64_t total_matched_volume_{0};
+    uint64_t total_trades_{0};
 };
 
 }

@@ -2,6 +2,7 @@
 #include <cassert>
 #include "memory_arena.hpp"
 #include "order_book.hpp"
+#include "strategy_evaluator.hpp"
 
 namespace chronotrade::tests {
 
@@ -116,6 +117,29 @@ void test_order_book_matching() {
     std::cout << "[PASS] test_order_book_matching\n";
 }
 
+void test_strategy_ma_crossover() {
+    chronotrade::StrategyEvaluator strategy;
+
+    // Warm up both windows with 200 ticks at baseline price 10000
+    // Fast MA (50) == Slow MA (200) == 10000 -> No crossover signal yet
+    for (int i = 0; i < 200; ++i) {
+        strategy.on_price_update(10000);
+    }
+
+    assert(strategy.position() == 0);
+    assert(strategy.signal_count() == 0);
+
+    // Push 50 higher ticks at 10500
+    // Fast MA climbs above Slow MA -> Triggers Long (Buy) crossover signal
+    for (int i = 0; i < 50; ++i) {
+        strategy.on_price_update(10500);
+    }
+
+    assert(strategy.position() == 1);
+    assert(strategy.signal_count() == 1);
+
+    std::cout << "[PASS] test_strategy_ma_crossover\n";
+}
 
 } // namespace chronotrade::tests
 
@@ -123,6 +147,7 @@ int main() {
     chronotrade::tests::test_memory_arena();
     chronotrade::tests::test_order_book_resting_and_cancel();
     chronotrade::tests::test_order_book_matching();
+    chronotrade::tests::test_strategy_ma_crossover();
     std::cout << "All unit tests passed!\n";
     return 0;
 }

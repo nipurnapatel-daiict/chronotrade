@@ -23,7 +23,7 @@ static_assert(sizeof(Order) == CACHE_LINE_SIZE, "Order must fit strictly in 64-b
 
 class MemoryArena {
 public:
-    explicit MemoryArena(std::size_t capacity = DEFAULT_ARENA_CAPACITY);
+    explicit MemoryArena(std::size_t capacity = DEFAULT_ARENA_CAPACITY, bool use_heap = false);
 
     MemoryArena(const MemoryArena&) = delete;
     MemoryArena& operator=(const MemoryArena&) = delete;
@@ -39,6 +39,7 @@ public:
 private:
     std::vector<Order> pool_;
     std::vector<uint32_t> free_indices_;   
+    bool use_heap_{false};
 };
 
 } 

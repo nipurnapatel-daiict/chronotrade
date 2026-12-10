@@ -3,16 +3,23 @@
 
 namespace chronotrade {
 
-MemoryArena::MemoryArena(std::size_t capacity) 
-    : pool_(capacity) {
-    free_indices_.reserve(capacity);
-
-    for (std::size_t i = capacity; i>0; i--) {
-        free_indices_.push_back(static_cast<uint32_t>(i-1));
+MemoryArena::MemoryArena(std::size_t capacity, bool use_heap) 
+    : use_heap_(use_heap) {
+    if (!use_heap) {
+        pool_.resize(capacity);
+        free_indices_.reserve(capacity);
+    
+        for (std::size_t i = capacity; i>0; --i) {
+            free_indices_.push_back(static_cast<uint32_t>(i-1));
+        }
     }
 }
 
 Order* MemoryArena::allocate() noexcept {
+    if (use_heap_) {
+        return new (std::nothrow) Order{};
+    }
+
     if (free_indices_.empty()) [[unlikely]] {
         return nullptr;
     }
@@ -27,6 +34,11 @@ Order* MemoryArena::allocate() noexcept {
 
 void MemoryArena::deallocate(Order* ptr) noexcept {
     if (!ptr) [[unlikely]] {
+        return;
+    }
+
+    if (use_heap_) {
+        delete ptr;
         return;
     }
 

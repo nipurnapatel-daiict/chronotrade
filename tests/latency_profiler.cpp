@@ -52,14 +52,19 @@ std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap
         OrderBook warmup_book(warmup_arena, 20'000);
         StrategyEvaluator warmup_strat;
         for (std::size_t i = 0; i < 10'000 && i < ticks.size(); ++i) {
-            Order* o = warmup_arena.allocate();
-            o->order_id = ticks[i].order_id;
-            o->price    = ticks[i].price;
-            o->quantity = ticks[i].quantity;
-            o->side     = ticks[i].side;
-            warmup_book.process_order(o);
+            if (ticks[i].side == 'C') {
+                warmup_book.cancel_order(ticks[i].order_id);
+            } else {
+                Order* o = warmup_arena.allocate();
+                o->order_id = ticks[i].order_id;
+                o->price    = ticks[i].price;
+                o->quantity = ticks[i].quantity;
+                o->side     = ticks[i].side;
+                warmup_book.process_order(o);
+            }
             warmup_strat.on_price_update(ticks[i].price);
         }
+    
         // Drain resting orders so heap warm-up doesn't leak
         for (std::size_t i = 0; i < 10'000 && i < ticks.size(); ++i) {
             warmup_book.cancel_order(ticks[i].order_id);
@@ -73,14 +78,18 @@ std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap
     for (const auto& tick : ticks) {
         const auto t0 = std::chrono::steady_clock::now();
 
-        Order* order = arena.allocate();
-        order->order_id  = tick.order_id;
-        order->timestamp = tick.timestamp;
-        order->price     = tick.price;
-        order->quantity  = tick.quantity;
-        order->side      = tick.side;
-
-        book.process_order(order);
+        if (tick.side == 'C') {
+            book.cancel_order(tick.order_id);
+        } else {    
+            Order* order = arena.allocate();
+            order->order_id  = tick.order_id;
+            order->timestamp = tick.timestamp;
+            order->price     = tick.price;
+            order->quantity  = tick.quantity;
+            order->side      = tick.side;
+    
+            book.process_order(order);
+        }
 
         const int64_t best_bid = book.get_best_bid();
         const int64_t best_ask = book.get_best_ask();

@@ -39,19 +39,23 @@ int main(int argc, char* argv[]) {
 
     // Hot Execution Loop: Zero heap allocations
     for (const auto& tick : ticks) {
-        chronotrade::Order* order = arena.allocate();
-        if (!order) [[unlikely]] {
-            std::cerr << "Error: MemoryArena exhausted.\n";
-            return 1;
+        if (tick.side == 'C'){
+            book.cancel_order(tick.order_id);
+        } else {
+            chronotrade::Order* order = arena.allocate();
+            if (!order) [[unlikely]] {
+                std::cerr << "Error: MemoryArena exhausted.\n";
+                return 1;
+            }
+    
+            order->order_id  = tick.order_id;
+            order->timestamp = tick.timestamp;
+            order->price     = tick.price;
+            order->quantity  = tick.quantity;
+            order->side      = tick.side;
+    
+            book.process_order(order);
         }
-
-        order->order_id  = tick.order_id;
-        order->timestamp = tick.timestamp;
-        order->price     = tick.price;
-        order->quantity  = tick.quantity;
-        order->side      = tick.side;
-
-        book.process_order(order);
 
         // Compute mid-price if both sides active, else fall back to tick price
         const int64_t best_bid = book.get_best_bid();

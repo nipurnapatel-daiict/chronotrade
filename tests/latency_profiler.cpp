@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <iostream>
+#include <cassert>
 
 #include "memory_arena.hpp"
 #include "order_book.hpp"
@@ -41,7 +42,7 @@ LatencyStats compute_stats(std::vector<int64_t>& samples) {
     };
 }
 
-std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap) {
+std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap, uint64_t& out_checksum) {
     std::vector<int64_t> latencies;
     latencies.reserve(ticks.size());
 
@@ -95,6 +96,8 @@ std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap
         (void)sink;
     }
 
+    out_checksum = book.state_checksum();
+
     // Drain resting orders cleanly at shutdown
     for (const auto& tick : ticks) {
         book.cancel_order(tick.order_id);
@@ -123,8 +126,20 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Benchmarking " << num_ticks << " ticks in Release mode (-O3)...\n\n";
 
-    auto heap_raw  = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/true);
-    auto arena_raw = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/false);
+    uint64_t heap_checksum  = 0;
+    uint64_t arena_checksum = 0;
+
+    auto heap_raw  = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/true, heap_checksum);
+    auto arena_raw = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/false, arena_checksum);
+    
+    assert(heap_checksum == arena_checksum);
+    if (heap_checksum != arena_checksum) {
+        std::cerr << "[FAIL] Determinism mismatch! Heap checksum (" << heap_checksum
+                  << ") != Arena checksum (" << arena_checksum << ")\n";
+        return 1;
+    }
+
+    std::cout << "State Checksum (FNV-1a): 0x" << std::hex << arena_checksum << std::dec << " [VERIFIED]\n";
 
     // Export raw & sorted CSV for plotting
     std::ofstream csv("data/latency_v1_mvp.csv");

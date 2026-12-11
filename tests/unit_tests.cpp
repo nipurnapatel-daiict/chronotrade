@@ -3,6 +3,7 @@
 #include "memory_arena.hpp"
 #include "order_book.hpp"
 #include "strategy_evaluator.hpp"
+#include "checksum.hpp"
 
 namespace chronotrade::tests {
 
@@ -113,6 +114,8 @@ void test_order_book_matching() {
     // Cancel final Ask (ID 3) -> 100% arena slots recovered
     assert(book.cancel_order(3));
     assert(arena.available() == 100);
+
+    assert(book.state_checksum() != chronotrade::Fnv1a64::OFFSET_BASIS);
 
     std::cout << "[PASS] test_order_book_matching\n";
 }

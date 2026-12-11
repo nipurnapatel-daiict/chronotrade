@@ -68,6 +68,9 @@ bool OrderBook::cancel_order(uint64_t order_id) noexcept {
     order_lookup_[order_id] = nullptr;
     --active_orders_;
 
+    checksum_.update(order_id);
+    checksum_.update(order->price);
+
     if (order->side == 'B' && order->price == best_bid_ && level.head == nullptr) {
         update_best_bid_after_removal();
     } else if (order->side == 'S' && order->price == best_ask_ && level.head == nullptr) {
@@ -122,6 +125,11 @@ void OrderBook::match_buy(Order* incoming) noexcept {
         total_matched_volume_ += trade_qty;
         ++total_trades_;
 
+        checksum_.update(incoming->order_id);
+        checksum_.update(resting->order_id);
+        checksum_.update(resting->price);
+        checksum_.update(trade_qty);
+
         if (resting->quantity == 0) {
             const uint64_t filled_id = resting->order_id;
             unlink_order(resting, level);
@@ -154,6 +162,11 @@ void OrderBook::match_sell(Order* incoming) noexcept {
         last_trade_price_ = resting->price;
         total_matched_volume_ += trade_qty;
         ++total_trades_;
+
+        checksum_.update(incoming->order_id);
+        checksum_.update(resting->order_id);
+        checksum_.update(resting->price);
+        checksum_.update(trade_qty);
 
         if (resting->quantity == 0) {
             const uint64_t filled_id = resting->order_id;

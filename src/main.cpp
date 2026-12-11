@@ -70,7 +70,8 @@ int main(int argc, char* argv[]) {
               << "Resting Orders   : " << book.active_order_count() << "\n"
               << "Arena Slots Used : " << arena.in_use() << " / " << arena.capacity() << "\n"
               << "Strategy Signals : " << strategy.signal_count() << "\n"
-              << "Total PnL (cents): " << strategy.total_pnl() << "\n";
+              << "Total PnL (cents): " << strategy.total_pnl() << "\n"
+              << "State Checksum   : 0x" << std::hex << book.state_checksum() << std::dec << "\n";
 
     return 0;
 }

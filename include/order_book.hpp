@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 #include "memory_arena.hpp"
+#include "checksum.hpp"
 
 namespace chronotrade {
 
@@ -39,6 +40,7 @@ public:
     [[nodiscard]] int64_t last_trade_price() const noexcept {return last_trade_price_; }
     [[nodiscard]] uint64_t total_matched_volume() const noexcept {return total_matched_volume_; }
     [[nodiscard]] uint64_t total_trades() const noexcept {return total_trades_; }
+    [[nodiscard]] uint64_t state_checksum() const noexcept {return checksum_.value(); }
 
 private:
     [[nodiscard]] static constexpr bool is_valid_price(int64_t price) noexcept {
@@ -67,6 +69,8 @@ private:
     int64_t last_trade_price_{0};
     uint64_t total_matched_volume_{0};
     uint64_t total_trades_{0};
+
+    Fnv1a64 checksum_;
 };
 
 }

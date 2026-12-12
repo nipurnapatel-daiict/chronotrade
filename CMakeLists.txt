@@ -48,4 +48,8 @@ add_executable(latency_profiler
     src/order_book.cpp 
     src/strategy_evaluator.cpp 
 )
+target_include_directories(latency_profiler PRIVATE include)
 
+find_package(Threads REQUIRED)
+target_link_libraries(chronotrade_server PRIVATE Threads::Threads)
+target_link_libraries(chronotrade_tests PRIVATE Threads::Threads)

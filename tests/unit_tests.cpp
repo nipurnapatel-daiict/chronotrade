@@ -1,10 +1,24 @@
 #include <iostream>
+#include <cstdlib>
+#include <thread>
+#include <cstdint>
 #include <cassert>
+#undef NDEBUG   
+
 #include "memory_arena.hpp"
 #include "order_book.hpp"
 #include "strategy_evaluator.hpp"
 #include "checksum.hpp"
 #include "latency_histogram.hpp"
+#include "spsc_ring_buffer.hpp"
+
+// #define CHECK(expr)                                                                     \
+//     do {                                                                                \
+//         if (!(expr)) [[unlikely]] {                                                     \
+//             std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << " -> " #expr "\n"; \
+//             std::abort();                                                               \
+//         }                                                                               \
+//     } while (false)
 
 namespace chronotrade::tests {
 
@@ -152,13 +166,58 @@ void test_latency_histogram() {
         hist.record(ns);
     }
 
-    assert(hist.count() == 1);
+    assert(hist.count() == 100);
     assert(hist.min_ns() == 1);
     assert(hist.max_ns() == 100);
     assert(hist.percentile(0.50) == 51);
     assert(hist.percentile(0.99) == 100);
 
     std::cout << "[PASS] test_latency_histogram\n";
+}
+
+void test_spsc_ring_buffer() {
+    // Part 1: Single-threaded wrap-around, full, and empty boundary checks
+    chronotrade::SpscRingBuffer<int64_t, 4> small_ring; // Holds max 3 items (Capacity - 1)
+    int64_t out = 0;
+
+    assert(!small_ring.try_pop(out)); // Empty initially
+    assert(small_ring.try_push(10));
+    assert(small_ring.try_push(20));
+    assert(small_ring.try_push(30));
+    assert(!small_ring.try_push(40)); // Full! Must reject 4th item
+
+    assert(small_ring.try_pop(out) && out == 10);
+    assert(small_ring.try_push(40)); // Wraps around cleanly via & MASK
+    assert(small_ring.try_pop(out) && out == 20);
+    assert(small_ring.try_pop(out) && out == 30);
+    assert(small_ring.try_pop(out) && out == 40);
+    assert(!small_ring.try_pop(out)); // Empty again
+
+    // Part 2: Multi-threaded producer -> consumer stress test (1,000,000 items)
+    constexpr int64_t NUM_ITEMS = 1'000'000;
+    chronotrade::SpscRingBuffer<int64_t, 1024> mt_ring;
+
+    std::thread producer([&]() {
+        for (int64_t i = 1; i <= NUM_ITEMS; ++i) {
+            while (!mt_ring.try_push(i)) {
+                std::this_thread::yield();
+            }
+        }
+    });
+
+    int64_t expected = 1;
+    while (expected <= NUM_ITEMS) {
+        int64_t val = 0;
+        if (mt_ring.try_pop(val)) {
+            assert(val == expected); // Verifies strict FIFO order & zero corruption
+            ++expected;
+        } else {
+            std::this_thread::yield();
+        }
+    }
+
+    producer.join();
+    std::cout << "[PASS] test_spsc_ring_buffer\n";
 }
 
 } // namespace chronotrade::tests
@@ -169,6 +228,7 @@ int main() {
     chronotrade::tests::test_order_book_matching();
     chronotrade::tests::test_strategy_ma_crossover();
     chronotrade::tests::test_latency_histogram();
+    chronotrade::tests::test_spsc_ring_buffer();
     std::cout << "All unit tests passed!\n";
     return 0;
 }

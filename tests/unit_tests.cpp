@@ -4,6 +4,7 @@
 #include "order_book.hpp"
 #include "strategy_evaluator.hpp"
 #include "checksum.hpp"
+#include "latency_histogram.hpp"
 
 namespace chronotrade::tests {
 
@@ -144,6 +145,22 @@ void test_strategy_ma_crossover() {
     std::cout << "[PASS] test_strategy_ma_crossover\n";
 }
 
+void test_latency_histogram() {
+    chronotrade::LatencyHistogram hist;
+    
+    for (int64_t ns = 1; ns <= 100; ++ns) {
+        hist.record(ns);
+    }
+
+    assert(hist.count() == 1);
+    assert(hist.min_ns() == 1);
+    assert(hist.max_ns() == 100);
+    assert(hist.percentile(0.50) == 51);
+    assert(hist.percentile(0.99) == 100);
+
+    std::cout << "[PASS] test_latency_histogram\n";
+}
+
 } // namespace chronotrade::tests
 
 int main() {
@@ -151,6 +168,7 @@ int main() {
     chronotrade::tests::test_order_book_resting_and_cancel();
     chronotrade::tests::test_order_book_matching();
     chronotrade::tests::test_strategy_ma_crossover();
+    chronotrade::tests::test_latency_histogram();
     std::cout << "All unit tests passed!\n";
     return 0;
 }

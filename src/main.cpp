@@ -2,10 +2,12 @@
 #include <fstream>
 #include <vector>
 #include <string>
+#include <chrono>
 #include "tick.hpp"
 #include "memory_arena.hpp"
 #include "order_book.hpp"
 #include "strategy_evaluator.hpp"
+#include "latency_histogram.hpp"
 
 int main(int argc, char* argv[]) {
     const std::string data_path = (argc > 1) ? argv[1] : "data/historical_ticks.bin";
@@ -36,9 +38,12 @@ int main(int argc, char* argv[]) {
     chronotrade::MemoryArena arena(chronotrade::DEFAULT_ARENA_CAPACITY);
     chronotrade::OrderBook book(arena, num_ticks + 1);
     chronotrade::StrategyEvaluator strategy;
+    chronotrade::LatencyHistogram histogram;
 
     // Hot Execution Loop: Zero heap allocations
     for (const auto& tick : ticks) {
+        const auto t0 = std::chrono::steady_clock::now();
+
         if (tick.side == 'C'){
             book.cancel_order(tick.order_id);
         } else {
@@ -65,6 +70,9 @@ int main(int argc, char* argv[]) {
                                       : tick.price;
 
         strategy.on_price_update(ref_price);
+
+        const auto t1 = std::chrono::steady_clock::now();
+        histogram.record(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     }
 
     std::cout << "=== ChronoTrade Simulation Complete ===\n"
@@ -75,7 +83,10 @@ int main(int argc, char* argv[]) {
               << "Arena Slots Used : " << arena.in_use() << " / " << arena.capacity() << "\n"
               << "Strategy Signals : " << strategy.signal_count() << "\n"
               << "Total PnL (cents): " << strategy.total_pnl() << "\n"
-              << "State Checksum   : 0x" << std::hex << book.state_checksum() << std::dec << "\n";
+              << "State Checksum   : 0x" << std::hex << book.state_checksum() << std::dec << "\n"
+              << "Latency (P50/P99/P99.9): " << histogram.percentile(0.50) << " ns / "
+                         << histogram.percentile(0.99) << " ns / "
+                         << histogram.percentile(0.999) << "ns\n";
 
     return 0;
 }

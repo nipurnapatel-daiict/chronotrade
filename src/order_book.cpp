@@ -56,7 +56,7 @@ bool OrderBook::cancel_order(uint64_t order_id) noexcept {
     }
 
     Order* order = order_lookup_[order_id];
-    if (order == nullptr) [[unlikely]] {
+    if (order == nullptr) {
         return false;
     }
 

@@ -1,9 +1,11 @@
-#include <iostream>
-#include <cstdlib>
-#include <thread>
-#include <cstdint>
+#undef NDEBUG
 #include <cassert>
-#undef NDEBUG   
+
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <thread>
+#include <vector>
 
 #include "memory_arena.hpp"
 #include "order_book.hpp"
@@ -12,12 +14,12 @@
 #include "latency_histogram.hpp"
 #include "spsc_ring_buffer.hpp"
 
-// #define CHECK(expr)                                                                     \
-//     do {                                                                                \
-//         if (!(expr)) [[unlikely]] {                                                     \
-//             std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << " -> " #expr "\n"; \
-//             std::abort();                                                               \
-//         }                                                                               \
+// #define CHECK(expr)                                                                     
+//     do {                                                                                
+//         if (!(expr)) [[unlikely]] {                                                     
+//             std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << " -> " #expr "\n"; 
+//             std::abort();                                                               
+//         }                                                                               
 //     } while (false)
 
 namespace chronotrade::tests {
@@ -80,7 +82,7 @@ void test_order_book_resting_and_cancel() {
 }
 
 void test_order_book_matching() {
-    MemoryArena arena(100);
+    MemoryArena arena(2'000);
     OrderBook book(arena);
 
     // seed 3 Ask levels: 100 @ 10010, 150 @ 10020, 200 @ 10030
@@ -128,7 +130,7 @@ void test_order_book_matching() {
 
     // Cancel final Ask (ID 3) -> 100% arena slots recovered
     assert(book.cancel_order(3));
-    assert(arena.available() == 100);
+    assert(arena.available() == 2'000);
 
     assert(book.state_checksum() != chronotrade::Fnv1a64::OFFSET_BASIS);
 
@@ -220,6 +222,85 @@ void test_spsc_ring_buffer() {
     std::cout << "[PASS] test_spsc_ring_buffer\n";
 }
 
+void test_arena_circuit_breaker() {
+    MemoryArena arena(2'000);
+    OrderBook book(arena);
+
+    // Fill passive orders until exactly 1,000 free slots remain (the exact reserve threshold)
+    uint64_t next_id = 1;
+    while (arena.available() > 1'000) {
+        Order* ask = arena.allocate();
+        assert(ask != nullptr);
+        ask->order_id = next_id++;
+        ask->price    = 10000;
+        ask->quantity = 10;
+        ask->side     = 'S';
+        book.process_order(ask);
+    }
+
+    assert(arena.available() == 1'000);
+    assert(book.rejected_passive_orders() == 0);
+
+    // Next passive order allocates 1 slot (leaving 999 < 1,000) -> circuit breaker trips & frees it back to 1,000!
+    Order* rejected_ask = arena.allocate();
+    assert(rejected_ask != nullptr);
+    rejected_ask->order_id = next_id++;
+    rejected_ask->price    = 10050;
+    rejected_ask->quantity = 10;
+    rejected_ask->side     = 'S';
+    book.process_order(rejected_ask);
+
+    assert(book.rejected_passive_orders() == 1);
+    assert(arena.available() == 1'000); // Rejected order's slot was cleanly returned
+
+    // Aggressive crossing Buy order MUST still execute and free resting slots!
+    const std::size_t active_before = book.active_order_count();
+    Order* crossing_buy = arena.allocate();
+    assert(crossing_buy != nullptr);
+    crossing_buy->order_id = next_id++;
+    crossing_buy->price    = 10000;
+    crossing_buy->quantity = 20; // Matches & fills 2 resting Sell orders (10 + 10)
+    crossing_buy->side     = 'B';
+    book.process_order(crossing_buy);
+
+    assert(book.total_trades() == 2);
+    assert(book.active_order_count() == active_before - 2);
+    assert(arena.available() == 1'002); // 2 resting asks drained and returned to arena!
+
+    std::cout << "[PASS] test_arena_circuit_breaker\n";
+}
+
+void test_strategy_kill_switch() {
+    StrategyEvaluator strat(/*max_drawdown=*/100);
+
+    // Warm up 199 ticks below 10,000 so the 200th tick at 10,000 triggers a Long crossover (+1) at 10,000
+    for (int i = 0; i < 199; ++i) {
+        strat.on_price_update(9900);
+    }
+    strat.on_price_update(10000); // Fast MA > Slow MA -> enters Long (+1) at entry_price_ = 10,000
+
+    assert(strat.position() == 1);
+    assert(strat.signal_count() == 1);
+    assert(!strat.is_killed());
+
+    // Drop price to 9,850 -> 150-cent unrealized drawdown (> 100 limit) -> trips kill switch!
+    strat.on_price_update(9850);
+
+    assert(strat.is_killed() == true);
+    assert(strat.position() == 0);
+    assert(strat.realized_pnl() == -150);
+
+    // Verify all future signals are permanently blocked
+    for (int i = 0; i < 250; ++i) {
+        strat.on_price_update(11000);
+    }
+    assert(strat.is_killed() == true);
+    assert(strat.position() == 0);
+    assert(strat.signal_count() == 1);
+
+    std::cout << "[PASS] test_strategy_kill_switch\n";
+}
+
 } // namespace chronotrade::tests
 
 int main() {
@@ -229,6 +310,8 @@ int main() {
     chronotrade::tests::test_strategy_ma_crossover();
     chronotrade::tests::test_latency_histogram();
     chronotrade::tests::test_spsc_ring_buffer();
+    chronotrade::tests::test_arena_circuit_breaker();
+    chronotrade::tests::test_strategy_kill_switch();
     std::cout << "All unit tests passed!\n";
     return 0;
 }

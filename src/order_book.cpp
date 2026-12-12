@@ -98,6 +98,12 @@ void OrderBook::process_order(Order* order) noexcept {
     }
 
     if (order->quantity > 0) {
+        if (arena_.available() < ARENA_CIRCUIT_BREAKER_RESERVE) [[unlikely]] {
+            ++rejected_passive_orders_;
+            arena_.deallocate(order);
+            return;
+        }
+
         if (!add_order(order)) {
             arena_.deallocate(order);
         }

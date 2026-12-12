@@ -12,6 +12,7 @@ constexpr int64_t MIN_BOOK_PRICE = 1;
 constexpr int64_t MAX_BOOK_PRICE = 100'000;
 constexpr std::size_t MAX_PRICE_LEVELS = static_cast<std::size_t>(MAX_BOOK_PRICE - MIN_BOOK_PRICE + 1);
 constexpr std::size_t MAX_ORDER_ID = 2'000'000;
+constexpr std::size_t ARENA_CIRCUIT_BREAKER_RESERVE = 1'000;
 
 struct PriceLevel {
     Order* head{nullptr};
@@ -41,6 +42,7 @@ public:
     [[nodiscard]] uint64_t total_matched_volume() const noexcept {return total_matched_volume_; }
     [[nodiscard]] uint64_t total_trades() const noexcept {return total_trades_; }
     [[nodiscard]] uint64_t state_checksum() const noexcept {return checksum_.value(); }
+    [[nodiscard]] uint64_t rejected_passive_orders() const noexcept { return rejected_passive_orders_; }
 
 private:
     [[nodiscard]] static constexpr bool is_valid_price(int64_t price) noexcept {
@@ -71,6 +73,7 @@ private:
     uint64_t total_trades_{0};
 
     Fnv1a64 checksum_;
+    uint64_t rejected_passive_orders_{0};
 };
 
 }

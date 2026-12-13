@@ -33,8 +33,10 @@ public:
     void deallocate(Order* ptr) noexcept;
 
     [[nodiscard]] std::size_t capacity() const noexcept {return pool_.size(); }
-    [[nodiscard]] std::size_t available() const noexcept {return free_indices_.size(); }
     [[nodiscard]] std::size_t in_use() const noexcept {return pool_.size() - free_indices_.size(); }
+    [[nodiscard]] std::size_t available() const noexcept {
+        return use_heap_ ? DEFAULT_ARENA_CAPACITY : free_indices_.size(); // <-- REPLACE THIS LINE
+    }
 
 private:
     std::vector<Order> pool_;

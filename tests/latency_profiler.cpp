@@ -1,71 +1,50 @@
-#include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
-#include <numeric>
-#include <string>
-#include <vector>
 #include <iostream>
-#include <cassert>
+#include <string>
+#include <thread>
+#include <vector>
 
+#include "cpu_affinity.hpp"
+#include "latency_histogram.hpp"
 #include "memory_arena.hpp"
 #include "order_book.hpp"
+#include "spsc_ring_buffer.hpp"
 #include "strategy_evaluator.hpp"
 #include "tick.hpp"
 
 namespace chronotrade::benchmark {
 
-struct LatencyStats {
-    int64_t min_ns{0};
-    int64_t p50_ns{0};
-    int64_t p99_ns{0};
-    int64_t p999_ns{0};
-    int64_t max_ns{0};
-    double mean_ns{0.0};
+struct BenchResult {
+    LatencyHistogram hist{};
+    uint64_t checksum{0};
+    uint64_t wall_time_us{0};
 };
 
-LatencyStats compute_stats(std::vector<int64_t>& samples) {
-    if (samples.empty()) return LatencyStats{};
-
-    std::sort(samples.begin(), samples.end());
-    const std::size_t n = samples.size();
-    const double sum = std::accumulate(samples.begin(), samples.end(), 0.0);
-
-    return LatencyStats{
-        .min_ns = samples.front(),
-        .p50_ns = samples[static_cast<std::size_t>(.50 * n)],
-        .p99_ns = samples[static_cast<std::size_t>(0.99 * n)],
-        .p999_ns = samples[static_cast<std::size_t>(0.999 * n)],
-        .max_ns = samples.back(), 
-        .mean_ns = sum / static_cast<double>(n)
-    };
-}
-
-std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap, uint64_t& out_checksum) {
-    std::vector<int64_t> latencies;
-    latencies.reserve(ticks.size());
-
-    // Warm-up pass to prime CPU caches & branch predictors
+// version 1: single threaded in-memory loop (heap vs zero-allocation arena)
+BenchResult run_single_threaded(const std::vector<Tick>& ticks, bool use_heap) {
+    // warm up pass
     {
         MemoryArena warmup_arena(20'000, use_heap);
         OrderBook warmup_book(warmup_arena, 20'000);
-        StrategyEvaluator warmup_strat;
+        StrategyEvaluator warmup_start;
         for (std::size_t i = 0; i < 10'000 && i < ticks.size(); ++i) {
             if (ticks[i].side == 'C') {
                 warmup_book.cancel_order(ticks[i].order_id);
-            } else {
-                Order* o = warmup_arena.allocate();
+            } else if (Order* o = warmup_arena.allocate()) {
                 o->order_id = ticks[i].order_id;
-                o->price    = ticks[i].price;
+                o->price = ticks[i].price;
                 o->quantity = ticks[i].quantity;
-                o->side     = ticks[i].side;
+                o->side = ticks[i].side;
                 warmup_book.process_order(o);
             }
-            warmup_strat.on_price_update(ticks[i].price);
+            warmup_start.on_price_update(ticks[i].price);
         }
-    
-        // Drain resting orders so heap warm-up doesn't leak
+
         for (std::size_t i = 0; i < 10'000 && i < ticks.size(); ++i) {
             warmup_book.cancel_order(ticks[i].order_id);
         }
@@ -74,48 +53,141 @@ std::vector<int64_t> run_benchmark(const std::vector<Tick>& ticks, bool use_heap
     MemoryArena arena(DEFAULT_ARENA_CAPACITY, use_heap);
     OrderBook book(arena, ticks.size() + 1);
     StrategyEvaluator strategy;
+    BenchResult res{};
 
-    for (const auto& tick : ticks) {
+    const auto wall_t0 = std::chrono::steady_clock::now();
+
+    for (const auto& tick: ticks) {
         const auto t0 = std::chrono::steady_clock::now();
 
-        if (tick.side == 'C') {
+        if (tick.side == 'C'){
             book.cancel_order(tick.order_id);
-        } else {    
+        } else {
             Order* order = arena.allocate();
-            order->order_id  = tick.order_id;
+            order->order_id = tick.order_id;
             order->timestamp = tick.timestamp;
-            order->price     = tick.price;
-            order->quantity  = tick.quantity;
-            order->side      = tick.side;
-    
+            order->price = tick.price;
+            order->quantity = tick.quantity;
+            order->side = tick.side;
             book.process_order(order);
         }
 
         const int64_t best_bid = book.get_best_bid();
         const int64_t best_ask = book.get_best_ask();
         const int64_t ref_price = (best_bid > 0 && best_ask <= MAX_BOOK_PRICE)
-                                      ? (best_bid + best_ask) / 2
-                                      : tick.price;
+                                    ? (best_bid + best_ask) / 2
+                                    : tick.price;
         strategy.on_price_update(ref_price);
 
         const auto t1 = std::chrono::steady_clock::now();
-        latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        res.hist.record(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
 
         volatile int64_t sink = book.total_trades() + strategy.total_pnl();
         (void)sink;
     }
 
-    out_checksum = book.state_checksum();
+    const auto wall_t1 = std::chrono::steady_clock::now();
+    res.wall_time_us = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(wall_t1 - wall_t0).count());
+    res.checksum = book.state_checksum();
 
-    // Drain resting orders cleanly at shutdown
-    for (const auto& tick : ticks) {
+    for (const auto& tick: ticks) {
         book.cancel_order(tick.order_id);
     }
 
-    return latencies;
+    return res;
 }
 
-} // namespace chronotrade::benchmark
+// version 2: 2-core lock free SPSC + 64 KB streaming + CPU pinning
+BenchResult run_v2_spsc_pipeline(const std::string& data_path, std::size_t max_order_id) {
+    constexpr std::size_t CHUNK_BYTES = 64 * 1024;
+    constexpr std::size_t TICKS_PER_CHUNK = CHUNK_BYTES / sizeof(Tick);
+
+    SpscRingBuffer<Tick, 65'536> ring_buffer;
+    std::atomic<bool> producer_done{false};
+
+    const auto wall_t0 = std::chrono::steady_clock::now();
+
+    std::thread io_thread([&]() {
+        pin_thread_to_core(0);
+        std::ifstream in(data_path, std::ios::binary);
+        std::array<Tick, TICKS_PER_CHUNK> chunk{};
+        while (in) {
+            in.read(reinterpret_cast<char*>(chunk.data()), CHUNK_BYTES);
+            const std::size_t count = static_cast<std::size_t>(in.gcount()) / sizeof(Tick);
+            for (std::size_t i = 0; i < count; ++i) {
+                while (!ring_buffer.try_push(chunk[i])) {
+                    std::this_thread::yield();
+                }
+            }
+        }
+        producer_done.store(true, std::memory_order_release);
+    });
+
+    pin_thread_to_core(1);
+    
+    MemoryArena arena(DEFAULT_ARENA_CAPACITY, false);
+    OrderBook book(arena, max_order_id + 1);
+    StrategyEvaluator strategy;
+    BenchResult res{};
+
+    auto process_tick = [&](const Tick& tick) noexcept {
+        const auto t0 = std::chrono::steady_clock::now();
+
+        if (tick.side == 'C') {
+            book.cancel_order(tick.order_id);
+        } else {
+            Order* order = arena.allocate();
+            order->order_id = tick.order_id;
+            order->timestamp = tick.timestamp;
+            order->price = tick.price;
+            order->quantity = tick.quantity;
+            order->side = tick.side;
+            book.process_order(order);
+        }
+
+        const int64_t best_bid = book.get_best_bid();
+        const int64_t best_ask = book.get_best_ask();
+        const int64_t ref_price = (best_bid > 0 && best_ask <= MAX_BOOK_PRICE)
+                                    ? (best_bid + best_ask) / 2
+                                    : tick.price;
+
+        strategy.on_price_update(ref_price);
+
+        const auto t1 = std::chrono::steady_clock::now();
+        res.hist.record(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+
+        volatile int64_t sink = book.total_trades() + strategy.total_pnl();
+        (void)sink;
+    };
+
+    Tick tick{};
+    while (true) {
+        if (ring_buffer.try_pop(tick)) {
+            process_tick(tick);
+        } else if (producer_done.load(std::memory_order_acquire)) {
+            while (ring_buffer.try_pop(tick)) {
+                process_tick(tick);
+            }
+            break;
+        }
+    }
+
+    io_thread.join();
+
+    const auto wall_t1 = std::chrono::steady_clock::now();
+    res.wall_time_us = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(wall_t1 - wall_t0).count());
+    res.checksum = book.state_checksum();
+
+    for (uint64_t id = 1; id <= max_order_id; ++id) {
+        book.cancel_order(id);
+    }
+
+    return res;
+} 
+
+}
 
 int main(int argc, char* argv[]) {
     const std::string data_path = (argc > 1) ? argv[1] : "data/historical_ticks.bin";
@@ -132,47 +204,41 @@ int main(int argc, char* argv[]) {
 
     std::vector<chronotrade::Tick> ticks(num_ticks);
     in.read(reinterpret_cast<char*>(ticks.data()), file_size);
+    in.close();
 
-    std::cout << "Benchmarking " << num_ticks << " ticks in Release mode (-O3)...\n\n";
+    std::cout << "Running 3-Way A/B/C Benchmark (" << num_ticks << " ticks, -O3 -march=native)...\n\n";
 
-    uint64_t heap_checksum  = 0;
-    uint64_t arena_checksum = 0;
+    const auto heap_res = chronotrade::benchmark::run_single_threaded(ticks, /*use_heap=*/true);
+    const auto v1_res   = chronotrade::benchmark::run_single_threaded(ticks, /*use_heap=*/false);
+    const auto v2_res   = chronotrade::benchmark::run_v2_spsc_pipeline(data_path, num_ticks);
 
-    auto heap_raw  = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/true, heap_checksum);
-    auto arena_raw = chronotrade::benchmark::run_benchmark(ticks, /*use_heap=*/false, arena_checksum);
-    
-    assert(heap_checksum == arena_checksum);
-    if (heap_checksum != arena_checksum) {
-        std::cerr << "[FAIL] Determinism mismatch! Heap checksum (" << heap_checksum
-                  << ") != Arena checksum (" << arena_checksum << ")\n";
+    if (heap_res.checksum != v1_res.checksum || v1_res.checksum != v2_res.checksum) {
+        std::cerr << "CRITICAL: State checksum mismatch across runs!\n";
         return 1;
     }
 
-    std::cout << "State Checksum (FNV-1a): 0x" << std::hex << arena_checksum << std::dec << " [VERIFIED]\n";
+    std::cout << "Deterministic FNV-1a Checksum: 0x" << std::hex << v2_res.checksum << std::dec << " [ALL 3 MATCH]\n\n";
 
-    // Export raw & sorted CSV for plotting
-    std::ofstream csv("data/latency_v1_mvp.csv");
-    csv << "tick_index,heap_ns,arena_ns\n";
-    for (std::size_t i = 0; i < num_ticks; ++i) {
-        csv << i << "," << heap_raw[i] << "," << arena_raw[i] << "\n";
-    }
-    csv.close();
-
-    const auto heap_stats  = chronotrade::benchmark::compute_stats(heap_raw);
-    const auto arena_stats = chronotrade::benchmark::compute_stats(arena_raw);
-
-    auto print_row = [](const std::string& label, const chronotrade::benchmark::LatencyStats& s) {
-        std::cout << std::left << std::setw(24) << label
-                  << " | Min: "   << std::setw(5) << s.min_ns  << " ns"
-                  << " | P50: "   << std::setw(5) << s.p50_ns  << " ns"
-                  << " | P99: "   << std::setw(6) << s.p99_ns  << " ns"
-                  << " | P99.9: " << std::setw(7) << s.p999_ns << " ns"
-                  << " | Max: "   << std::setw(8) << s.max_ns  << " ns\n";
+    auto print_row = [](const std::string& label, const chronotrade::benchmark::BenchResult& r) {
+        std::cout << std::left << std::setw(28) << label
+                  << " | P50: "   << std::setw(4) << r.hist.percentile(0.50)  << " ns"
+                  << " | P99: "   << std::setw(4) << r.hist.percentile(0.99)  << " ns"
+                  << " | P99.9: " << std::setw(5) << r.hist.percentile(0.999) << " ns"
+                  << " | Wall: "  << std::setw(6) << r.wall_time_us           << " us\n";
     };
 
-    print_row("Standard Heap (new/del)", heap_stats);
-    print_row("ChronoTrade v1 (Arena)",  arena_stats);
-    std::cout << "\nSaved raw per-tick telemetry to data/latency_v1_mvp.csv\n";
+    print_row("1. Standard Heap (new/del)",  heap_res);
+    print_row("2. ChronoTrade v1 (Arena)",    v1_res);
+    print_row("3. ChronoTrade v2 (2C SPSC)",  v2_res);
 
+    // Export summary CSV for matplotlib chart
+    std::ofstream csv("data/latency_v2_final.csv");
+    csv << "metric,heap_ns,v1_arena_ns,v2_spsc_ns\n"
+        << "P50,"   << heap_res.hist.percentile(0.50)  << "," << v1_res.hist.percentile(0.50)  << "," << v2_res.hist.percentile(0.50)  << "\n"
+        << "P99,"   << heap_res.hist.percentile(0.99)  << "," << v1_res.hist.percentile(0.99)  << "," << v2_res.hist.percentile(0.99)  << "\n"
+        << "P99.9," << heap_res.hist.percentile(0.999) << "," << v1_res.hist.percentile(0.999) << "," << v2_res.hist.percentile(0.999) << "\n";
+    csv.close();
+
+    std::cout << "\nExported summary telemetry to data/latency_v2_final.csv\n";
     return 0;
 }

@@ -127,6 +127,8 @@ chronotrade/
 
 ## Quick Start
 
+### Option A: Native Build (CMake)
+
 ```bash
 # 1. Build the project with full speed optimizations
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -146,7 +148,22 @@ cmake --build build -j
 python3 tests/plot_benchmark.py
 ```
 
-### Sample Output (`./build/chronotrade_server`)
+### Option B: Docker (Zero Local Setup)
+
+The multi-stage `Dockerfile` automatically compiles in `Release` mode, executes all 8 unit tests during the build, and pre-generates `data/historical_ticks.bin`.
+
+```bash
+# 1. Build the image (runs unit tests & generates 1,000,000 ticks)
+docker build -t chronotrade:latest .
+
+# 2. Run the 2-core market replay engine
+docker run --rm chronotrade:latest
+
+# 3. Run the 3-way speed benchmark inside the container
+docker run --rm chronotrade:latest latency_profiler data/historical_ticks.bin
+```
+
+### Sample Output (`chronotrade_server`)
 
 ```text
 === ChronoTrade v2 (2-Core Lock-Free SPSC Engine) ===

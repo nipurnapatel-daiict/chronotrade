@@ -1,0 +1,21 @@
+name: Docker Verification
+on: [push]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Docker image & run unit tests
+        run: docker build -t chronotrade:test .
+
+      - name: Verify pre-generated dataset
+        run: docker run --rm --entrypoint ls chronotrade:test -lh /app/data/historical_ticks.bin
+
+      - name: Verify streaming server
+        run: docker run --rm chronotrade:test
+
+      - name: Verify latency profiler
+        run: docker run --rm chronotrade:test latency_profiler

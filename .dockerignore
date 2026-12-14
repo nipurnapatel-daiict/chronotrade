@@ -1,0 +1,45 @@
+# Version control & CI/CD
+.git
+.gitignore
+.github
+
+# Local build artifacts (prevents cache pollution & platform mismatches)
+build/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+
+# Pre-generated local data (handled inside Dockerfile)
+data/
+*.bin
+*.csv
+
+# Documentation & media
+docs/
+*.md
+*.png
+*.jpg
+
+# Docker files themselves
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# Python benchmark/plotting scripts & artifacts
+tests/*.py
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# IDEs & OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

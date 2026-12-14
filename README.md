@@ -1,3 +1,5 @@
+[![Docker Verification](https://github.com/nipurnapatel-daiict/chronotrade/actions/workflows/docker.yml/badge.svg)](https://github.com/nipurnapatel-daiict/chronotrade/actions/workflows/docker.yml)
+
 # ChronoTrade
 
 **A fast stock market simulator and trading engine built from scratch in C++20.**
